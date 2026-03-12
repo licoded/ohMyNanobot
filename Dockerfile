@@ -13,6 +13,7 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 ENV TZ=Asia/Shanghai
+ENV NPM_CONFIG_REGISTRY=https://registry.npmmirror.com
 RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
 
 WORKDIR /app
