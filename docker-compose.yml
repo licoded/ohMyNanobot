@@ -4,6 +4,7 @@ x-common-config: &common-config
     dockerfile: Dockerfile
   volumes:
     - ~/.nanobot:/root/.nanobot
+    - /home/lic/.config/nanobot_litellm:/root/.config/litellm
 
 services:
   nanobot-gateway:
