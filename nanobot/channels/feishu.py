@@ -253,6 +253,7 @@ class FeishuChannel(BaseChannel):
         self._ws_client: Any = None
         self._ws_thread: threading.Thread | None = None
         self._processed_message_ids: OrderedDict[str, None] = OrderedDict()  # Ordered dedup cache
+        self._pending_reactions: OrderedDict[str, str] = OrderedDict()  # message_id -> reaction_id
         self._loop: asyncio.AbstractEventLoop | None = None
 
     @staticmethod
@@ -373,8 +374,8 @@ class FeishuChannel(BaseChannel):
             return True
         return self._is_bot_mentioned(message)
 
-    def _add_reaction_sync(self, message_id: str, emoji_type: str) -> None:
-        """Sync helper for adding reaction (runs in thread pool)."""
+    def _add_reaction_sync(self, message_id: str, emoji_type: str) -> str | None:
+        """Sync helper for adding reaction (runs in thread pool). Returns reaction_id."""
         from lark_oapi.api.im.v1 import CreateMessageReactionRequest, CreateMessageReactionRequestBody, Emoji
         try:
             request = CreateMessageReactionRequest.builder() \
@@ -389,22 +390,51 @@ class FeishuChannel(BaseChannel):
 
             if not response.success():
                 logger.warning("Failed to add reaction: code={}, msg={}", response.code, response.msg)
+                return None
             else:
                 logger.debug("Added {} reaction to message {}", emoji_type, message_id)
+                return getattr(response.data, "reaction_id", None)
         except Exception as e:
             logger.warning("Error adding reaction: {}", e)
+            return None
 
-    async def _add_reaction(self, message_id: str, emoji_type: str = "THUMBSUP") -> None:
+    async def _add_reaction(self, message_id: str, emoji_type: str = "THUMBSUP") -> str | None:
         """
         Add a reaction emoji to a message (non-blocking).
 
         Common emoji types: THUMBSUP, OK, EYES, DONE, OnIt, HEART
         """
         if not self._client:
+            return None
+
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, self._add_reaction_sync, message_id, emoji_type)
+
+    def _remove_reaction_sync(self, message_id: str, reaction_id: str) -> None:
+        """Sync helper for removing reaction (runs in thread pool)."""
+        from lark_oapi.api.im.v1 import DeleteMessageReactionRequest
+
+        try:
+            request = DeleteMessageReactionRequest.builder() \
+                .message_id(message_id) \
+                .reaction_id(reaction_id) \
+                .build()
+            response = self._client.im.v1.message_reaction.delete(request)
+
+            if not response.success():
+                logger.warning("Failed to remove reaction: code={}, msg={}", response.code, response.msg)
+            else:
+                logger.debug("Removed reaction {} from message {}", reaction_id, message_id)
+        except Exception as e:
+            logger.warning("Error removing reaction: {}", e)
+
+    async def _remove_reaction(self, message_id: str, reaction_id: str) -> None:
+        """Remove a reaction emoji from a message (non-blocking)."""
+        if not self._client:
             return
 
         loop = asyncio.get_running_loop()
-        await loop.run_in_executor(None, self._add_reaction_sync, message_id, emoji_type)
+        await loop.run_in_executor(None, self._remove_reaction_sync, message_id, reaction_id)
 
     # Regex to match markdown tables (header + separator + data rows)
     _TABLE_RE = re.compile(
@@ -817,6 +847,12 @@ class FeishuChannel(BaseChannel):
         if not self._client:
             logger.warning("Feishu client not initialized")
             return
+        inbound_message_id = str((msg.metadata or {}).get("message_id", "")).strip()
+        is_progress = bool((msg.metadata or {}).get("_progress"))
+        reaction_id_raw = (msg.metadata or {}).get("reaction_id")
+        reaction_id = reaction_id_raw.strip() if isinstance(reaction_id_raw, str) else ""
+        if not reaction_id and inbound_message_id:
+            reaction_id = self._pending_reactions.get(inbound_message_id, "")
 
         try:
             receive_id_type = "chat_id" if msg.chat_id.startswith("oc_") else "open_id"
@@ -879,6 +915,10 @@ class FeishuChannel(BaseChannel):
 
         except Exception as e:
             logger.error("Error sending Feishu message: {}", e)
+        finally:
+            if inbound_message_id and reaction_id and not is_progress:
+                await self._remove_reaction(inbound_message_id, reaction_id)
+                self._pending_reactions.pop(inbound_message_id, None)
 
     def _on_message_sync(self, data: Any) -> None:
         """
@@ -918,8 +958,12 @@ class FeishuChannel(BaseChannel):
                 logger.debug("Feishu: skipping group message (not mentioned)")
                 return
 
-            # Add reaction
-            await self._add_reaction(message_id, self.config.react_emoji)
+            # Add reaction as processing indicator; remove it after final reply.
+            reaction_id = await self._add_reaction(message_id, self.config.react_emoji)
+            if reaction_id:
+                self._pending_reactions[message_id] = str(reaction_id).strip()
+                while len(self._pending_reactions) > 1000:
+                    self._pending_reactions.popitem(last=False)
 
             # Parse content
             content_parts = []
@@ -983,6 +1027,7 @@ class FeishuChannel(BaseChannel):
                 media=media_paths,
                 metadata={
                     "message_id": message_id,
+                    "reaction_id": reaction_id,
                     "chat_type": chat_type,
                     "msg_type": msg_type,
                 }
