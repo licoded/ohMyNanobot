@@ -33,3 +33,8 @@ Last updated: 2026-03-12
 ## Security Reminder
 - Keep API secrets only in `~/.nanobot/config.json`.
 - Do not commit secrets to repository files.
+
+## TODO
+- Add Feishu Drive/Doc capability:
+  - Create a Feishu document directly under a target Drive folder URL/token.
+  - Initial target path: `ECNU研三(下)/everyday/26.03月` (`folder token: W01IfgBP2lK9UidJCsFc7TaqnOh`).

@@ -46,6 +46,7 @@ class AgentLoop:
     """
 
     _TOOL_RESULT_MAX_CHARS = 16_000
+    _TOOL_RESULT_LOG_PREVIEW = 300
 
     def __init__(
         self,
@@ -180,6 +181,16 @@ class AgentLoop:
             return f'{tc.name}("{val[:40]}…")' if len(val) > 40 else f'{tc.name}("{val}")'
         return ", ".join(_fmt(tc) for tc in tool_calls)
 
+    @classmethod
+    def _tool_result_preview(cls, result: Any) -> tuple[str, int]:
+        """Build a compact one-line preview for tool results."""
+        text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
+        text = text.replace("\n", " ").strip()
+        total = len(text)
+        if total > cls._TOOL_RESULT_LOG_PREVIEW:
+            text = text[:cls._TOOL_RESULT_LOG_PREVIEW] + "..."
+        return text, total
+
     async def _run_agent_loop(
         self,
         initial_messages: list[dict],
@@ -224,6 +235,15 @@ class AgentLoop:
                     args_str = json.dumps(tool_call.arguments, ensure_ascii=False)
                     logger.info("Tool call: {}({})", tool_call.name, args_str[:200])
                     result = await self.tools.execute(tool_call.name, tool_call.arguments)
+                    preview, total = self._tool_result_preview(result)
+                    is_error = isinstance(result, str) and result.startswith("Error")
+                    logger.info(
+                        "Tool result: {} (len={}, error={}): {}",
+                        tool_call.name,
+                        total,
+                        str(is_error).lower(),
+                        preview,
+                    )
                     messages = self.context.add_tool_result(
                         messages, tool_call.id, tool_call.name, result
                     )
