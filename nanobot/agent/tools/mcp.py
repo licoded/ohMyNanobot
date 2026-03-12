@@ -44,6 +44,12 @@ class MCPToolWrapper(Tool):
             )
         except asyncio.TimeoutError:
             logger.warning("MCP tool '{}' timed out after {}s", self._name, self._tool_timeout)
+            if self._name == "mcp_g_search_search":
+                return (
+                    f"(MCP tool call timed out after {self._tool_timeout}s)\n"
+                    "提示：`mcp_g_search_search` 可能正在等待 Google 验证码。"
+                    "请到部署 g-search-mcp HTTP MCP 服务的机器上手动完成验证后再重试。"
+                )
             return f"(MCP tool call timed out after {self._tool_timeout}s)"
         except asyncio.CancelledError:
             # MCP SDK's anyio cancel scopes can leak CancelledError on timeout/failure.
