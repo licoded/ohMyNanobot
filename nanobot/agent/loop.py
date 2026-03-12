@@ -156,6 +156,21 @@ class AgentLoop:
         finally:
             self._mcp_connecting = False
 
+    async def _reconnect_mcp(self) -> bool:
+        """Force reconnect MCP servers and report whether reconnect succeeded."""
+        if not self._mcp_servers:
+            return False
+        if self._mcp_stack:
+            try:
+                await self._mcp_stack.aclose()
+            except Exception:
+                pass
+            self._mcp_stack = None
+        self._mcp_connected = False
+        self._mcp_connecting = False
+        await self._connect_mcp()
+        return self._mcp_connected
+
     def _set_tool_context(self, channel: str, chat_id: str, message_id: str | None = None) -> None:
         """Update context for all tools that need routing info."""
         for name in ("message", "spawn", "cron"):
@@ -235,6 +250,22 @@ class AgentLoop:
                     args_str = json.dumps(tool_call.arguments, ensure_ascii=False)
                     logger.info("Tool call: {}({})", tool_call.name, args_str[:200])
                     result = await self.tools.execute(tool_call.name, tool_call.arguments)
+                    if (
+                        tool_call.name.startswith("mcp_")
+                        and isinstance(result, str)
+                        and "MCP tool call failed: ClosedResourceError" in result
+                    ):
+                        logger.warning(
+                            "Detected closed MCP session for '{}', reconnecting and retrying once",
+                            tool_call.name,
+                        )
+                        if await self._reconnect_mcp():
+                            result = await self.tools.execute(tool_call.name, tool_call.arguments)
+                        else:
+                            logger.error(
+                                "MCP reconnect failed while retrying '{}'",
+                                tool_call.name,
+                            )
                     preview, total = self._tool_result_preview(result)
                     is_error = isinstance(result, str) and result.startswith("Error")
                     logger.info(

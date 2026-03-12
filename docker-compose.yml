@@ -27,6 +27,8 @@ services:
   
   nanobot-cli:
     <<: *common-config
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     profiles:
       - cli
     command: ["status"]
