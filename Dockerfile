@@ -14,6 +14,20 @@ RUN apt-get update && \
 
 ENV TZ=Asia/Shanghai
 ENV NPM_CONFIG_REGISTRY=https://registry.npmmirror.com
+ENV UV_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+ENV UV_EXTRA_INDEX_URL=https://pypi.org/simple
+RUN printf '%s\n' \
+    'TZ=Asia/Shanghai' \
+    'NPM_CONFIG_REGISTRY=https://registry.npmmirror.com' \
+    'UV_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple' \
+    'UV_EXTRA_INDEX_URL=https://pypi.org/simple' \
+    >> /etc/environment && \
+    cat > /etc/profile.d/00-nanobot-env.sh <<'EOF' && \
+export TZ=Asia/Shanghai
+export NPM_CONFIG_REGISTRY=https://registry.npmmirror.com
+export UV_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+export UV_EXTRA_INDEX_URL=https://pypi.org/simple
+EOF
 RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
 
 WORKDIR /app
