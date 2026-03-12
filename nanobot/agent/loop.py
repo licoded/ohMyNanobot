@@ -121,12 +121,16 @@ class AgentLoop:
             restrict_to_workspace=self.restrict_to_workspace,
             path_append=self.exec_config.path_append,
         ))
-        self.tools.register(WebSearchTool(api_key=self.brave_api_key, proxy=self.web_proxy))
+        if self.brave_api_key:
+            self.tools.register(WebSearchTool(api_key=self.brave_api_key, proxy=self.web_proxy))
+        else:
+            logger.info("WebSearch tool disabled: tools.web.search.apiKey is not configured")
         self.tools.register(WebFetchTool(proxy=self.web_proxy))
         self.tools.register(MessageTool(send_callback=self.bus.publish_outbound))
         self.tools.register(SpawnTool(manager=self.subagents))
         if self.cron_service:
             self.tools.register(CronTool(self.cron_service))
+        logger.info("Default tools registered: {}", ", ".join(self.tools.tool_names))
 
     async def _connect_mcp(self) -> None:
         """Connect to configured MCP servers (one-time, lazy)."""
@@ -139,6 +143,7 @@ class AgentLoop:
             await self._mcp_stack.__aenter__()
             await connect_mcp_servers(self._mcp_servers, self.tools, self._mcp_stack)
             self._mcp_connected = True
+            logger.info("Tools after MCP connect: {}", ", ".join(self.tools.tool_names))
         except Exception as e:
             logger.error("Failed to connect MCP servers (will retry next message): {}", e)
             if self._mcp_stack:
