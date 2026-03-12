@@ -374,6 +374,9 @@ class FeishuChannel(BaseChannel):
             return True
         return self._is_bot_mentioned(message)
 
+    _REACTION_CALL_TIMEOUT_S = 5.0
+    _REACTION_MAX_RETRIES = 1
+
     def _add_reaction_sync(self, message_id: str, emoji_type: str) -> str | None:
         """Sync helper for adding reaction (runs in thread pool). Returns reaction_id."""
         from lark_oapi.api.im.v1 import CreateMessageReactionRequest, CreateMessageReactionRequestBody, Emoji
@@ -408,9 +411,29 @@ class FeishuChannel(BaseChannel):
             return None
 
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(None, self._add_reaction_sync, message_id, emoji_type)
+        for attempt in range(self._REACTION_MAX_RETRIES + 1):
+            try:
+                reaction_id = await asyncio.wait_for(
+                    loop.run_in_executor(None, self._add_reaction_sync, message_id, emoji_type),
+                    timeout=self._REACTION_CALL_TIMEOUT_S,
+                )
+                if reaction_id:
+                    return reaction_id
+            except asyncio.TimeoutError:
+                logger.warning(
+                    "Timeout adding reaction for message {} (attempt {}/{}, timeout={}s)",
+                    message_id,
+                    attempt + 1,
+                    self._REACTION_MAX_RETRIES + 1,
+                    self._REACTION_CALL_TIMEOUT_S,
+                )
 
-    def _remove_reaction_sync(self, message_id: str, reaction_id: str) -> None:
+            if attempt < self._REACTION_MAX_RETRIES:
+                logger.warning("Retry adding reaction for message {}...", message_id)
+                await asyncio.sleep(0.2)
+        return None
+
+    def _remove_reaction_sync(self, message_id: str, reaction_id: str) -> bool:
         """Sync helper for removing reaction (runs in thread pool)."""
         from lark_oapi.api.im.v1 import DeleteMessageReactionRequest
 
@@ -423,10 +446,13 @@ class FeishuChannel(BaseChannel):
 
             if not response.success():
                 logger.warning("Failed to remove reaction: code={}, msg={}", response.code, response.msg)
+                return False
             else:
                 logger.debug("Removed reaction {} from message {}", reaction_id, message_id)
+                return True
         except Exception as e:
             logger.warning("Error removing reaction: {}", e)
+            return False
 
     async def _remove_reaction(self, message_id: str, reaction_id: str) -> None:
         """Remove a reaction emoji from a message (non-blocking)."""
@@ -434,7 +460,26 @@ class FeishuChannel(BaseChannel):
             return
 
         loop = asyncio.get_running_loop()
-        await loop.run_in_executor(None, self._remove_reaction_sync, message_id, reaction_id)
+        for attempt in range(self._REACTION_MAX_RETRIES + 1):
+            try:
+                ok = await asyncio.wait_for(
+                    loop.run_in_executor(None, self._remove_reaction_sync, message_id, reaction_id),
+                    timeout=self._REACTION_CALL_TIMEOUT_S,
+                )
+                if ok:
+                    return
+            except asyncio.TimeoutError:
+                logger.warning(
+                    "Timeout removing reaction for message {} (attempt {}/{}, timeout={}s)",
+                    message_id,
+                    attempt + 1,
+                    self._REACTION_MAX_RETRIES + 1,
+                    self._REACTION_CALL_TIMEOUT_S,
+                )
+
+            if attempt < self._REACTION_MAX_RETRIES:
+                logger.warning("Retry removing reaction for message {}...", message_id)
+                await asyncio.sleep(0.2)
 
     # Regex to match markdown tables (header + separator + data rows)
     _TABLE_RE = re.compile(
