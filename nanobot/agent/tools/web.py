@@ -44,6 +44,17 @@ def _validate_url(url: str) -> tuple[bool, str]:
         return False, str(e)
 
 
+def _is_binary_content_type(content_type: str) -> bool:
+    ctype = (content_type or "").lower()
+    if not ctype:
+        return False
+    if ctype.startswith("text/"):
+        return False
+    if any(t in ctype for t in ("json", "xml", "javascript", "x-www-form-urlencoded")):
+        return False
+    return True
+
+
 class WebSearchTool(Tool):
     """Search the web using Brave Search API."""
 
@@ -145,6 +156,24 @@ class WebFetchTool(Tool):
                 r.raise_for_status()
 
             ctype = r.headers.get("content-type", "")
+            content_length = len(r.content)
+
+            # Do not inline binary payloads (e.g. images/audio/video) into tool results.
+            # Large binary textification can explode prompt tokens and cause model failures.
+            if _is_binary_content_type(ctype):
+                return json.dumps(
+                    {
+                        "url": url,
+                        "finalUrl": str(r.url),
+                        "status": r.status_code,
+                        "extractor": "binary-skipped",
+                        "contentType": ctype,
+                        "lengthBytes": content_length,
+                        "truncated": False,
+                        "text": "",
+                    },
+                    ensure_ascii=False,
+                )
 
             if "application/json" in ctype:
                 text, extractor = json.dumps(r.json(), indent=2, ensure_ascii=False), "json"

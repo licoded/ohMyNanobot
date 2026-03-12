@@ -1,5 +1,6 @@
 """Message tool for sending messages to users."""
 
+import os
 from typing import Any, Awaitable, Callable
 
 from nanobot.agent.tools.base import Tool
@@ -89,11 +90,16 @@ class MessageTool(Tool):
         if not self._send_callback:
             return "Error: Message sending not configured"
 
+        media_paths = media or []
+        missing = [p for p in media_paths if not os.path.isfile(p)]
+        if missing:
+            return "Error: Media file not found: " + ", ".join(missing)
+
         msg = OutboundMessage(
             channel=channel,
             chat_id=chat_id,
             content=content,
-            media=media or [],
+            media=media_paths,
             metadata={
                 "message_id": message_id,
             },
@@ -103,7 +109,8 @@ class MessageTool(Tool):
             await self._send_callback(msg)
             if channel == self._default_channel and chat_id == self._default_chat_id:
                 self._sent_in_turn = True
-            media_info = f" with {len(media)} attachments" if media else ""
-            return f"Message sent to {channel}:{chat_id}{media_info}"
+            media_info = f" with {len(media_paths)} attachments" if media_paths else ""
+            # MessageTool enqueues outbound messages; channel delivery happens asynchronously.
+            return f"Message queued to {channel}:{chat_id}{media_info}"
         except Exception as e:
             return f"Error sending message: {str(e)}"
