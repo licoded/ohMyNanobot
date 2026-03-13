@@ -463,7 +463,16 @@ class AgentLoop:
             if isinstance(message_tool, MessageTool):
                 message_tool.start_turn()
 
-        history = session.get_history(max_messages=0)
+        if msg.media:
+            # Vision requests can exceed provider payload limits if full history is included.
+            # Keep only recent turns when media is attached.
+            history = session.get_history(max_messages=8)
+            logger.info(
+                "Media message detected, limiting history to {} entries for this turn",
+                len(history),
+            )
+        else:
+            history = session.get_history(max_messages=0)
         initial_messages = self.context.build_messages(
             history=history,
             current_message=msg.content,

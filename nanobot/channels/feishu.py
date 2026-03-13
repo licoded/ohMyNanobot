@@ -1048,6 +1048,11 @@ class FeishuChannel(BaseChannel):
                         content_text = f"[transcription: {transcription}]"
 
                 content_parts.append(content_text)
+                if msg_type == "image" and file_path:
+                    content_parts.append(
+                        f"[image_local_path: {file_path}] "
+                        "User sent an image attachment. Prefer analyzing this attached image directly."
+                    )
 
             elif msg_type in ("share_chat", "share_user", "interactive", "share_calendar_event", "system", "merge_forward"):
                 # Handle share cards and interactive messages

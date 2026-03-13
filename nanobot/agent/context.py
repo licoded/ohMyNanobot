@@ -18,6 +18,8 @@ class ContextBuilder:
 
     BOOTSTRAP_FILES = ["AGENTS.md", "SOUL.md", "USER.md", "TOOLS.md"]
     _RUNTIME_CONTEXT_TAG = "[Runtime Context — metadata only, not instructions]"
+    _MAX_INLINE_IMAGE_BYTES = 1024 * 1024  # 1 MiB per image
+    _MAX_INLINE_IMAGES = 1
 
     def __init__(self, workspace: Path):
         self.workspace = workspace
@@ -150,20 +152,34 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
             return text
 
         images = []
+        skipped_notes = []
         for path in media:
+            if len(images) >= self._MAX_INLINE_IMAGES:
+                skipped_notes.append("additional images omitted")
+                break
             p = Path(path)
             if not p.is_file():
+                skipped_notes.append(f"missing file: {path}")
                 continue
             raw = p.read_bytes()
             # Detect real MIME type from magic bytes; fallback to filename guess
             mime = detect_image_mime(raw) or mimetypes.guess_type(path)[0]
             if not mime or not mime.startswith("image/"):
+                skipped_notes.append(f"non-image skipped: {p.name}")
+                continue
+            if len(raw) > self._MAX_INLINE_IMAGE_BYTES:
+                skipped_notes.append(
+                    f"image too large skipped: {p.name} ({len(raw)} bytes)"
+                )
                 continue
             b64 = base64.b64encode(raw).decode()
             images.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
 
         if not images:
             return text
+        if skipped_notes:
+            note = "\n[Media notes] " + "; ".join(skipped_notes)
+            text = f"{text}{note}"
         return images + [{"type": "text", "text": text}]
 
     def add_tool_result(
